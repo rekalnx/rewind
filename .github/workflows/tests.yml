@@ -1,0 +1,50 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.8", "3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run the test suite
+        run: python tests/test_rewind.py
+
+  cli-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: End to end smoke test
+        shell: bash
+        run: |
+          set -e
+          export PYTHONPATH="$PWD"
+          mkdir -p /tmp/ci-demo/notes
+          echo "hello" > /tmp/ci-demo/notes/a.txt
+          python -m rewind init /tmp/ci-demo
+          python -m rewind -C /tmp/ci-demo save "first"
+          echo "hello world" > /tmp/ci-demo/notes/a.txt
+          python -m rewind -C /tmp/ci-demo status
+          python -m rewind -C /tmp/ci-demo save "second"
+          python -m rewind -C /tmp/ci-demo log
+          python -m rewind -C /tmp/ci-demo stats
+          FIRST=$(python -c "import sys; sys.path.insert(0,'.'); from rewind import Vault; print(Vault.open('/tmp/ci-demo').list()[0]['id'])")
+          python -m rewind -C /tmp/ci-demo show "$FIRST" notes/a.txt
+          python -m rewind -C /tmp/ci-demo restore --force "$FIRST"
+          grep -q "^hello$" /tmp/ci-demo/notes/a.txt
+          echo "smoke test passed"
