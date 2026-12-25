@@ -19,6 +19,10 @@
   file.
 - The vault's own `.rewind` folder is never tracked. With your own list of exclude
   patterns it was, and a full restore then deleted the history.
+- `today`, `yesterday` and clock times such as `14:00` are local time. They were
+  read as UTC, so `restore` could pick the wrong snapshot.
+- `show`, `diff` and `catdiff` accept times, as their help says. Months and years
+  work, and a time that cannot be read gives an error instead of a crash.
 - `--into` no longer accepts the vault itself, which skipped every safety copy.
 
 ## 0.1.0

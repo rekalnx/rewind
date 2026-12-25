@@ -7,8 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -692,6 +694,35 @@ class TestUtil(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_when("not-a-time")
 
+    def test_parse_when_months_and_years(self):
+        from rewind.util import now_utc
+        base = now_utc()
+        self.assertEqual((base - parse_when("2 months", base=base)).days, 60)
+        self.assertEqual((base - parse_when("1y", base=base)).days, 365)
+        with self.assertRaises(ValueError):
+            parse_when("99999999999d")
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "cannot change the time zone here")
+    def test_parse_when_uses_local_time(self):
+        def set_zone(name):
+            if name is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = name
+            time.tzset()
+
+        self.addCleanup(set_zone, os.environ.get("TZ"))
+        set_zone("WIB-7")
+        base = datetime(2026, 12, 24, 22, 0, tzinfo=timezone.utc)  # 05:00 on the 25th
+        for text, expected in (("today", (24, 17, 0)), ("yesterday", (23, 17, 0)),
+                               ("04:30", (24, 21, 30)), ("2026-12-25", (24, 17, 0))):
+            got = parse_when(text, base=base)
+            self.assertEqual((got.day, got.hour, got.minute), expected, text)
+        # The clock went back one hour at 02:00 that day.
+        set_zone("EST5EDT,M3.2.0,M11.1.0")
+        base = datetime(2026, 11, 1, 20, 0, tzinfo=timezone.utc)
+        self.assertEqual(parse_when("today", base=base).hour, 4)
+
     def test_human_size(self):
         self.assertEqual(human_size(512), "512 B")
         self.assertEqual(human_size(2048), "2.0 KB")
@@ -732,6 +763,34 @@ class TestCLI(TempVault):
         self.run_cli("-C", str(self.dir), "save")
         sid = self._first_id()
         self.assertEqual(self.run_cli("-C", str(self.dir), "show", sid, "a.txt"), 0)
+
+    def test_commands_take_a_time_or_an_id(self):
+        self.write("a.txt", "hello")
+        self.run_cli("init", str(self.dir))
+        self.run_cli("-C", str(self.dir), "save")
+        start = self._first_id()[:17]
+        for ref in ("0m", "now", start):
+            for command in (["show", ref, "a.txt"], ["diff", ref], ["diff", ref, ref],
+                            ["catdiff", ref, ref, "a.txt"], ["restore", ref]):
+                self.assertEqual(self.run_cli("-C", str(self.dir), *command), 0, command)
+        for ref in ("garbage", "25:00", "2 parsecs", "1 year", "99999999999d"):
+            for command in (["show", ref, "a.txt"], ["diff", ref], ["restore", ref]):
+                self.assertEqual(self.run_cli("-C", str(self.dir), *command), 1, command)
+
+    def test_the_start_of_several_ids_is_refused(self):
+        self.write("a.txt", "hello")
+        self.run_cli("init", str(self.dir))
+        moment = datetime(2026, 12, 25, 10, 2, 55, tzinfo=timezone.utc)
+        with mock.patch("rewind.snapshot.now_utc", return_value=moment):
+            self.run_cli("-C", str(self.dir), "save")
+            self.run_cli("-C", str(self.dir), "save")
+        # Newer Python versions can also read all but the first as a time.
+        for ref in ("2026", "20261225", "20261225T100255"):
+            for command in (["show", ref, "a.txt"], ["diff", ref], ["restore", ref]):
+                err = StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(self.run_cli("-C", str(self.dir), *command), 1)
+                self.assertIn("ambiguous", err.getvalue())
 
     def test_status_without_snapshot(self):
         self.run_cli("init", str(self.dir))

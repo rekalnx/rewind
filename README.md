@@ -193,7 +193,7 @@ Python 3.8 or newer. No third-party packages.
 
 ```console
 $ python tests/test_rewind.py
-Ran 69 tests in 0.650s
+Ran 73 tests in 0.650s
 OK
 ```
 

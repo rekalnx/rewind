@@ -17,7 +17,7 @@ from datetime import datetime
 
 from . import __version__
 from .diff import unified_text_diff
-from .errors import RestoreIncomplete, RewindError
+from .errors import RestoreIncomplete, RewindError, SnapshotNotFound
 from .util import find_vault, human_age, human_size, parse_when
 from .vault import Vault
 
@@ -148,12 +148,13 @@ def cmd_diff(args) -> int:
         return 1
     from .diff import diff_worktree
     if args.a and args.b:
-        changes = v.changes_between(args.a, args.b)
-        header = "{} -> {}".format(args.a, args.b)
+        a, b = _find(v, args.a), _find(v, args.b)
+        changes = v.changes_between(a, b)
+        header = "{} -> {}".format(a, b)
     elif args.a:
-        snap = v.resolve(args.a)
+        snap = v.resolve(_find(v, args.a))
         changes = diff_worktree(snap, v.root, v.excludes())
-        header = "{} -> working tree".format(args.a)
+        header = "{} -> working tree".format(snap.id)
     else:
         last = v.latest()
         if last is None:
@@ -172,7 +173,7 @@ def cmd_diff(args) -> int:
 def cmd_show(args) -> int:
     try:
         v = _open_vault(args)
-        data = v.content_at(args.ref, args.file)
+        data = v.content_at(_find(v, args.ref), args.file)
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
@@ -186,12 +187,13 @@ def cmd_catdiff(args) -> int:
     """Show a unified diff of one file between two snapshots."""
     try:
         v = _open_vault(args)
-        old = v.content_at(args.a, args.file).decode("utf-8", errors="replace")
-        new = v.content_at(args.b, args.file).decode("utf-8", errors="replace")
+        a, b = _find(v, args.a), _find(v, args.b)
+        old = v.content_at(a, args.file).decode("utf-8", errors="replace")
+        new = v.content_at(b, args.file).decode("utf-8", errors="replace")
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
-    lines = unified_text_diff(old, new, old_label=args.a, new_label=args.b)
+    lines = unified_text_diff(old, new, old_label=a, new_label=b)
     if not lines:
         print(_DIM + "(no textual change)" + _RESET)
         return 0
@@ -213,14 +215,7 @@ def cmd_restore(args) -> int:
               "(e.g. `rewind restore 2h`)", file=sys.stderr)
         return 1
     try:
-        if not _looks_like_id(ref):
-            when = parse_when(ref)
-            snap = v.timeline.at(when)
-            if snap is None:
-                print(_c("error: ", _RED) + "no snapshot at or before " + ref,
-                      file=sys.stderr)
-                return 1
-            ref = snap.id
+        ref = _find(v, ref)
         written = v.restore(ref, path=args.file, into=args.into,
                             force=args.force)
     except RestoreIncomplete as e:
@@ -330,8 +325,21 @@ def cmd_version(args) -> int:
 
 
 # -- helpers --------------------------------------------------------------
-def _looks_like_id(ref: str) -> bool:
-    return len(ref) >= 8 and ref[:8].isdigit() and "T" in ref[:16]
+def _find(v: Vault, ref: str) -> str:
+    """The id of a snapshot, from an id, the start of one, or a time."""
+    try:
+        return v.resolve(ref).id
+    except SnapshotNotFound as e:
+        if "ambiguous" in str(e):
+            raise
+        try:
+            when = parse_when(ref)
+        except ValueError:
+            raise SnapshotNotFound("not a snapshot id or a time: " + ref) from None
+    snap = v.timeline.at(when)
+    if snap is None:
+        raise SnapshotNotFound("no snapshot at or before " + ref)
+    return snap.id
 
 
 def _stamp() -> str:
@@ -378,8 +386,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_show)
 
     sp = sub.add_parser("catdiff", help="unified diff of one file across two snapshots")
-    sp.add_argument("a")
-    sp.add_argument("b")
+    sp.add_argument("a", help="snapshot id or time")
+    sp.add_argument("b", help="second snapshot id or time")
     sp.add_argument("file")
     sp.set_defaults(func=cmd_catdiff)
 

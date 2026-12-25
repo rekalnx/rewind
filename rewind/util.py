@@ -21,6 +21,8 @@ _REL_UNITS = {
     "y": "years", "year": "years", "years": "years",
 }
 
+_UNIT_DAYS = {"months": 30, "years": 365}
+
 _REL_RE = re.compile(r"^(\d+)\s*([a-zA-Z]+)$")
 
 _ABS_FORMATS = (
@@ -54,7 +56,8 @@ def parse_when(text: str, base: datetime = None) -> datetime:
 
     Accepts relative offsets ("2h", "30 minutes", "3 days"), the words
     "now", "today" and "yesterday", and a range of absolute date/time
-    formats. Naive absolute times are treated as local time.
+    formats. Naive absolute times are treated as local time. A month counts as
+    30 days and a year as 365. Raises ValueError for anything else.
     """
     base = base or now_utc()
     raw = (text or "").strip()
@@ -62,11 +65,14 @@ def parse_when(text: str, base: datetime = None) -> datetime:
 
     if low in ("", "now"):
         return base
+    # Wall-clock time here, without an offset: the offset can differ from one day
+    # to the next, so it is added last.
+    local = base.astimezone().replace(tzinfo=None)
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
     if low == "today":
-        return base.replace(hour=0, minute=0, second=0, microsecond=0)
+        return midnight.astimezone(_UTC)
     if low == "yesterday":
-        d = base - timedelta(days=1)
-        return d.replace(hour=0, minute=0, second=0, microsecond=0)
+        return (midnight - timedelta(days=1)).astimezone(_UTC)
 
     m = _REL_RE.match(low)
     if m:
@@ -74,8 +80,12 @@ def parse_when(text: str, base: datetime = None) -> datetime:
         unit = _REL_UNITS.get(m.group(2))
         if unit is None:
             raise ValueError("unknown time unit: " + m.group(2))
-        delta = timedelta(**{unit: amount})
-        return base - delta
+        if unit in _UNIT_DAYS:
+            amount, unit = amount * _UNIT_DAYS[unit], "days"
+        try:
+            return base - timedelta(**{unit: amount})
+        except OverflowError:
+            raise ValueError("too long ago: " + raw)
 
     for fmt in _ABS_FORMATS:
         try:
@@ -83,18 +93,13 @@ def parse_when(text: str, base: datetime = None) -> datetime:
         except ValueError:
             continue
         if fmt in ("%H:%M:%S", "%H:%M"):
-            dt = base.replace(hour=dt.hour, minute=dt.minute,
-                              second=dt.second, microsecond=0)
-        if dt.tzinfo is None:
-            dt = dt.astimezone()
+            dt = datetime.combine(local.date(), dt.time())
         return dt.astimezone(_UTC)
 
     try:
         dt = datetime.fromisoformat(raw)
     except ValueError:
         raise ValueError("cannot understand time: " + raw)
-    if dt.tzinfo is None:
-        dt = dt.astimezone()
     return dt.astimezone(_UTC)
 
 
