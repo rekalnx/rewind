@@ -41,6 +41,12 @@ Changed since the last snapshot (3):
 
 $ rewind restore 2h           # put it back the way it was two hours ago
 Restored 2 file(s) from 20260923T082411-7fddec into /home/you/notes
+  notes/draft.txt
+  notes/hello.txt
+Removed 1 file(s) that were not in that snapshot
+  notes/new.txt
+Tip: overwritten files were kept as *.rewind-bak*.
+To undo: rewind restore 20260923T102655-1c9e04
 ```
 
 That is the whole idea. `save` takes a picture, `restore` goes back to one.
@@ -72,8 +78,17 @@ Any command accepts `-C DIR` to act on another directory.
 $ rewind restore 30m          # half an hour ago
 $ rewind restore yesterday    # start of yesterday
 $ rewind restore 2026-01-02   # start of that day
-$ rewind restore 3 days
+$ rewind restore "3 days"     # quotes, because of the space
 ```
+
+A full restore also removes files that were not in that snapshot. The folder is
+saved as a snapshot first, so you can undo it, new files and unsaved edits
+included: the last line of the output is the command to run. If something in the
+way cannot be saved, nothing is restored. If a file cannot be changed, for
+example in a read-only folder, the rest is restored and that file is named.
+
+Links and excluded files are left alone. `rewind` does not version links: a
+snapshot keeps the contents of the file a link points to.
 
 If you would rather not touch the working tree, restore somewhere else and look
 first:
@@ -83,8 +98,10 @@ $ rewind restore 2h --into /tmp/look
 $ rewind restore 2h --file notes/hello.txt   # just one file
 ```
 
-When `rewind` overwrites a file it keeps the old copy next to it as
-`name.rewind-bak`, so a restore is itself undoable.
+When `rewind` overwrites a file in your folder it also keeps the old copy next to
+it as `name.rewind-bak`. Use `--force` to skip those copies. With `--file`, that
+copy is the only one, because no snapshot is taken first; if it cannot be made,
+the file is not overwritten.
 
 ### Automatic snapshots
 
@@ -152,7 +169,7 @@ v.snapshot("before refactor")
 
 v.status()                        # what changed since the last snapshot
 old = v.content_at("20260923T082411-7fddec", "notes/hello.txt")
-v.restore("2h", path="notes/hello.txt")
+v.restore("20260923T082411-7fddec", path="notes/hello.txt")
 
 for snap in v.list():
     print(snap["id"], snap["label"], snap["files"], "files")
@@ -176,7 +193,7 @@ Python 3.8 or newer. No third-party packages.
 
 ```console
 $ python tests/test_rewind.py
-Ran 37 tests in 0.060s
+Ran 68 tests in 0.650s
 OK
 ```
 

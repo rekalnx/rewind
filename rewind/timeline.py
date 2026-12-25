@@ -92,7 +92,7 @@ class Timeline:
                 t = datetime.fromisoformat(s["time"])
             except ValueError:
                 continue
-            if t <= when and (best_time is None or t > best_time):
+            if t <= when and (best_time is None or t >= best_time):
                 best_time = t
                 best_id = s["id"]
         return self.get(best_id) if best_id else None

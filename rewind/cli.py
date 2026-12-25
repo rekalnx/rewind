@@ -8,13 +8,16 @@ back the way it was two hours ago.
 from __future__ import annotations
 
 import argparse
+import os
+import shlex
+import subprocess
 import sys
 import time
 from datetime import datetime
 
 from . import __version__
 from .diff import unified_text_diff
-from .errors import RewindError
+from .errors import RestoreIncomplete, RewindError
 from .util import find_vault, human_age, human_size, parse_when
 from .vault import Vault
 
@@ -34,6 +37,22 @@ def _c(text: str, color: str) -> str:
     if not _supports_color():
         return text
     return color + text + _RESET
+
+
+def _print_names(paths) -> None:
+    for p in paths[:20]:
+        print("  " + p)
+    if len(paths) > 20:
+        print(_DIM + "  ... and {} more".format(len(paths) - 20) + _RESET)
+
+
+def _command(args, *words) -> str:
+    """A rewind command line for the same vault, ready to paste."""
+    where = ["-C", args.path] if getattr(args, "path", None) else []
+    words = ["rewind", *where, *words]
+    if os.name == "nt":
+        return subprocess.list2cmdline(words)
+    return " ".join(shlex.quote(w) for w in words)
 
 
 def _open_vault(args) -> Vault:
@@ -204,19 +223,37 @@ def cmd_restore(args) -> int:
             ref = snap.id
         written = v.restore(ref, path=args.file, into=args.into,
                             force=args.force)
+    except RestoreIncomplete as e:
+        written = e.result
+    except KeyboardInterrupt:
+        if v.saved_before_restore:
+            print("\nStopped halfway. To undo: " + _command(
+                args, "restore", v.saved_before_restore), file=sys.stderr)
+        raise
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
     where = args.into or str(v.root)
     print("{} {} file(s) from {} into {}".format(
         _c("Restored", _GREEN), len(written), ref, where))
-    for p in written[:20]:
-        print("  " + p)
-    if len(written) > 20:
-        print(_DIM + "  ... and {} more".format(len(written) - 20) + _RESET)
-    if args.into is None:
+    _print_names(written)
+    if written.removed:
+        print("{} {} file(s) that were not in that snapshot".format(
+            _c("Removed", _RED), len(written.removed)))
+        _print_names(written.removed)
+    if written.left_alone:
+        print("{} {} link(s) or excluded file(s)".format(
+            _c("Left alone", _YELLOW), len(written.left_alone)))
+        _print_names(written.left_alone)
+    if written.failed:
+        print("{} {} file(s)".format(
+            _c("Could not change", _RED), len(written.failed)))
+        _print_names(["{} ({})".format(*f) for f in written.failed])
+    if written.copies:
         print(_DIM + "Tip: overwritten files were kept as *.rewind-bak*." + _RESET)
-    return 0
+    if written.saved_as:
+        print("To undo: " + _command(args, "restore", written.saved_as))
+    return 1 if written.failed else 0
 
 
 def cmd_watch(args) -> int:
@@ -377,6 +414,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        # A file name can hold bytes that cannot be printed as they are.
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "command", None):
