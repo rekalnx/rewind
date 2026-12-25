@@ -301,6 +301,17 @@ class TestVault(TempVault):
         v.restore(done.saved_as)
         self.assertEqual(self.read("y"), "mine")
 
+    def test_restore_keeps_the_history_whatever_is_excluded(self):
+        self.write("a.txt", "one")
+        v = Vault.init(self.dir, excludes=["*.log"])
+        first = v.snapshot()
+        self.assertEqual(set(first.files), {"a.txt"})
+        self.write("later.txt", "new")
+        second = v.snapshot()
+        v.restore(first.id, force=True)
+        v.restore(second.id, force=True)
+        self.assertEqual(self.read("later.txt"), "new")
+
     def test_restore_swaps_a_file_and_a_folder(self):
         self.write("x", "file")
         self.write("y/deep/f.txt", "in a folder")

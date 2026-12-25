@@ -17,6 +17,8 @@
   through a folder that is now a link.
 - A full restore works when a file was replaced by a folder, or a folder by a
   file.
+- The vault's own `.rewind` folder is never tracked. With your own list of exclude
+  patterns it was, and a full restore then deleted the history.
 - `--into` no longer accepts the vault itself, which skipped every safety copy.
 
 ## 0.1.0

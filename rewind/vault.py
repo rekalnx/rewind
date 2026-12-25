@@ -103,7 +103,9 @@ class Vault:
                     "excludes": list(DEFAULT_EXCLUDES)}
 
     def excludes(self) -> List[str]:
-        return list(self.config().get("excludes", DEFAULT_EXCLUDES))
+        patterns = list(self.config().get("excludes", DEFAULT_EXCLUDES))
+        # Tracking the vault inside itself would let a restore delete history.
+        return patterns if _VAULT_DIR in patterns else [_VAULT_DIR] + patterns
 
     def save_config(self, config: dict) -> None:
         with open(self.meta / CONFIG_NAME, "w", encoding="utf-8") as fh:
