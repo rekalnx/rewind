@@ -25,6 +25,9 @@
   work, and a time that cannot be read gives an error instead of a crash.
 - `rewind watch` takes the first snapshot itself; before, it reported "no change"
   forever in a new vault. It carries on when a file cannot be read.
+- `rewind -C DIR init` initialises `DIR`, not the current folder. Other commands
+  refuse a `-C` folder that is not a vault, where `save` used to report success.
+  History that was saved that way is still found.
 - `--into` no longer accepts the vault itself, which skipped every safety copy.
 
 ## 0.1.0

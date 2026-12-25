@@ -836,6 +836,39 @@ class TestCLI(TempVault):
                     {k: scan_tree(*a)[0][k] for k in ("a.txt", "b.txt")}, [])):
                 self.assertEqual(set(v.snapshot().files), {"a.txt"})
 
+    def test_init_uses_the_directory_given_with_C(self):
+        (self.dir / "sub").mkdir()
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        elsewhere = tempfile.mkdtemp(prefix="rewind-test-")
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        self.addCleanup(os.chdir, here)
+        os.chdir(elsewhere)
+        self.assertEqual(self.run_cli("-C", str(self.dir), "init"), 0)
+        self.assertEqual(self.run_cli("-C", str(self.dir), "init", "sub"), 0)
+        self.assertTrue(Vault(self.dir).exists)
+        self.assertTrue(Vault(self.dir / "sub").exists)
+        self.assertEqual(os.listdir(elsewhere), [])
+        self.assertEqual(self.run_cli("init"), 0)
+        self.assertEqual(os.listdir(elsewhere), [".rewind"])
+
+    def test_history_without_a_config_is_opened(self):
+        # What "rewind -C DIR init" and "rewind -C DIR save" left in DIR in 0.1.0.
+        self.write("a.txt", "one")
+        first = Vault(self.dir).snapshot("old")
+        self.write("a.txt", "two")
+        self.assertEqual(self.run_cli("-C", str(self.dir), "restore", first.id), 0)
+        self.assertEqual(self.read("a.txt"), "one")
+        self.assertTrue(Vault(self.dir).exists)
+
+    def test_save_refuses_a_directory_that_is_no_vault(self):
+        self.assertEqual(self.run_cli("-C", str(self.dir), "save"), 1)
+        self.assertEqual(list(self.dir.iterdir()), [])
+        self.run_cli("init", str(self.dir))
+        self.assertEqual(self.run_cli("-C", str(self.dir / "typo"), "save"), 1)
+        self.assertFalse((self.dir / "typo").exists())
+        self.assertEqual(Vault(self.dir).list(), [])
+
     def test_status_without_snapshot(self):
         self.run_cli("init", str(self.dir))
         self.assertEqual(self.run_cli("-C", str(self.dir), "status"), 0)

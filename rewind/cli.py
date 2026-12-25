@@ -18,7 +18,7 @@ from datetime import datetime
 from . import __version__
 from .diff import unified_text_diff
 from .errors import NotAVault, RestoreIncomplete, RewindError, SnapshotNotFound
-from .util import find_vault, human_age, human_size, parse_when
+from .util import human_age, human_size, parse_when
 from .vault import Vault
 
 _GREEN = "\033[32m"
@@ -56,10 +56,17 @@ def _command(args, *words) -> str:
 
 
 def _open_vault(args) -> Vault:
-    if getattr(args, "path", None):
-        root = find_vault(args.path) or args.path
-        return Vault(root)
-    return Vault.open(".")
+    where = args.path or "."
+    if not os.path.isdir(where):
+        raise NotAVault("no such directory: " + where)
+    try:
+        return Vault.open(where)
+    except NotAVault:
+        # "rewind -C DIR init" used to initialise another folder, so DIR can have
+        # a history but no config. Adding the config makes it a normal vault.
+        if Vault(where).list():
+            return Vault.init(where)
+        raise
 
 
 def _print_changes(changes) -> None:
@@ -74,7 +81,7 @@ def _print_changes(changes) -> None:
 # -- commands -------------------------------------------------------------
 def cmd_init(args) -> int:
     try:
-        v = Vault.init(args.path, excludes=None)
+        v = Vault.init(os.path.join(args.path or ".", args.dir), excludes=None)
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
@@ -373,7 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command")
 
     sp = sub.add_parser("init", help="turn a directory into a rewind vault")
-    sp.add_argument("path", nargs="?", default=".", help="directory to initialise")
+    sp.add_argument("dir", nargs="?", default=".", help="directory to initialise")
     sp.set_defaults(func=cmd_init)
 
     sp = sub.add_parser("save", aliases=["snapshot", "commit"],
