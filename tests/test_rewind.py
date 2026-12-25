@@ -314,6 +314,21 @@ class TestVault(TempVault):
         v.restore(second.id, force=True)
         self.assertEqual(self.read("later.txt"), "new")
 
+    @unittest.skipIf(os.name == "nt", "a backslash separates folders on Windows")
+    def test_a_backslash_can_be_part_of_a_name(self):
+        for rel in ("top\\x.txt", "s/dev\\x2d.txt", "s/a\\b.txt", "s/a/b.txt"):
+            self.write(rel, rel)
+        v = Vault.init(self.dir)
+        snap = v.snapshot()
+        self.assertEqual(len(snap.files), 4)
+        for rel in snap.files:
+            self.assertEqual(v.content_at(snap.id, rel).decode(), rel)
+            self.write(rel, "changed")
+        v.restore(snap.id, path="s/dev\\x2d.txt")
+        self.assertEqual(self.read("s/dev\\x2d.txt"), "s/dev\\x2d.txt")
+        v.restore(snap.id)
+        self.assertEqual(self.read("s/a\\b.txt"), "s/a\\b.txt")
+
     def test_restore_swaps_a_file_and_a_folder(self):
         self.write("x", "file")
         self.write("y/deep/f.txt", "in a folder")

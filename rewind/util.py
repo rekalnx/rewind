@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,7 +46,9 @@ def now_utc() -> datetime:
 
 def norm_rel(path) -> str:
     """Normalise a relative path to forward slashes without a leading './'."""
-    p = str(path).replace("\\", "/")
+    p = str(path)
+    if os.sep == "\\":  # Elsewhere a backslash is part of the name.
+        p = p.replace("\\", "/")
     while p.startswith("./"):
         p = p[2:]
     return p.strip("/")

@@ -163,7 +163,7 @@ class Vault:
         changed; everything else is restored by then.
         """
         snap = self.resolve(ref)
-        prefix = _norm(path) if path else None
+        prefix = norm_rel(path) if path else None
         targets = sorted(p for p in snap.files if prefix is None or p == prefix
                          or p.startswith(prefix + "/"))
         if prefix is not None and not targets:
@@ -329,7 +329,7 @@ class Vault:
     # -- content helpers --------------------------------------------------
     def content_at(self, ref: str, path: str) -> bytes:
         snap = self.resolve(ref)
-        rel = _norm(path)
+        rel = norm_rel(path)
         entry = snap.files.get(rel)
         if entry is None:
             raise SnapshotNotFound("not in snapshot: " + rel)
@@ -368,13 +368,6 @@ class Vault:
             "latest": snaps[-1] if snaps else None,
             "first": snaps[0] if snaps else None,
         }
-
-
-def _norm(path: str) -> str:
-    p = str(path).replace("\\", "/").strip("/")
-    while p.startswith("./"):
-        p = p[2:]
-    return p
 
 
 def _parents(base: Path, rel: str) -> List[Path]:
