@@ -23,6 +23,8 @@
   read as UTC, so `restore` could pick the wrong snapshot.
 - `show`, `diff` and `catdiff` accept times, as their help says. Months and years
   work, and a time that cannot be read gives an error instead of a crash.
+- `rewind watch` takes the first snapshot itself; before, it reported "no change"
+  forever in a new vault. It carries on when a file cannot be read.
 - `--into` no longer accepts the vault itself, which skipped every safety copy.
 
 ## 0.1.0

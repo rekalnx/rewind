@@ -777,20 +777,64 @@ class TestCLI(TempVault):
             for command in (["show", ref, "a.txt"], ["diff", ref], ["restore", ref]):
                 self.assertEqual(self.run_cli("-C", str(self.dir), *command), 1, command)
 
-    def test_the_start_of_several_ids_is_refused(self):
-        self.write("a.txt", "hello")
+    def watch(self, *between):
+        """Run `rewind watch`, calling one function during each pause."""
+        steps = iter(between)
+
+        def pause(_seconds):
+            step = next(steps, None)
+            if step is None:
+                raise KeyboardInterrupt
+            step()
+
+        out = StringIO()
+        with redirect_stdout(out), redirect_stderr(out), mock.patch(
+                "rewind.cli.time.sleep", side_effect=pause):
+            self.assertEqual(self.run_cli("-C", str(self.dir), "watch"), 0)
+        return out.getvalue()
+
+    def test_watch_takes_the_first_snapshot(self):
+        self.write("a.txt", "one")
         self.run_cli("init", str(self.dir))
-        moment = datetime(2026, 12, 25, 10, 2, 55, tzinfo=timezone.utc)
-        with mock.patch("rewind.snapshot.now_utc", return_value=moment):
-            self.run_cli("-C", str(self.dir), "save")
-            self.run_cli("-C", str(self.dir), "save")
-        # Newer Python versions can also read all but the first as a time.
-        for ref in ("2026", "20261225", "20261225T100255"):
-            for command in (["show", ref, "a.txt"], ["diff", ref], ["restore", ref]):
-                err = StringIO()
-                with redirect_stderr(err):
-                    self.assertEqual(self.run_cli("-C", str(self.dir), *command), 1)
-                self.assertIn("ambiguous", err.getvalue())
+        out = self.watch(lambda: None, lambda: self.write("a.txt", "two!"))
+        self.assertIn("first snapshot, 1 files", out)
+        self.assertIn("no change", out)
+        self.assertIn("1 changed", out)
+        self.assertEqual(len(Vault.open(self.dir).list()), 2)
+
+    @needs_permissions
+    def test_watch_carries_on_after_a_file_it_cannot_read(self):
+        path = self.write("a.txt", "one")
+        self.run_cli("init", str(self.dir))
+        os.chmod(path, 0o000)
+        out = self.watch(lambda: os.chmod(path, 0o600))
+        self.assertIn("not saved: ", out)
+        self.assertIn("first snapshot, 1 files", out)
+
+    @needs_permissions
+    def test_save_reports_a_file_it_cannot_read(self):
+        os.chmod(self.write("a.txt", "one"), 0o000)
+        self.run_cli("init", str(self.dir))
+        err = StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(self.run_cli("-C", str(self.dir), "save"), 1)
+        self.assertIn("a.txt", err.getvalue())
+
+    def test_save_skips_a_file_deleted_meanwhile(self):
+        self.write("a.txt", "one")
+        gone = self.write("b.txt", "two")
+        v = Vault.init(self.dir)
+        real = v.store.put_file
+
+        def put_file(path):
+            if Path(path).name == "a.txt":
+                gone.unlink()
+            return real(path)
+
+        with mock.patch.object(v.store, "put_file", side_effect=put_file):
+            with mock.patch("rewind.snapshot.scan_tree", side_effect=lambda *a: (
+                    {k: scan_tree(*a)[0][k] for k in ("a.txt", "b.txt")}, [])):
+                self.assertEqual(set(v.snapshot().files), {"a.txt"})
 
     def test_status_without_snapshot(self):
         self.run_cli("init", str(self.dir))

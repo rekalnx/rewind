@@ -17,7 +17,7 @@ from datetime import datetime
 
 from . import __version__
 from .diff import unified_text_diff
-from .errors import RestoreIncomplete, RewindError, SnapshotNotFound
+from .errors import NotAVault, RestoreIncomplete, RewindError, SnapshotNotFound
 from .util import find_vault, human_age, human_size, parse_when
 from .vault import Vault
 
@@ -263,17 +263,31 @@ def cmd_watch(args) -> int:
           .format(v.root, every))
     try:
         while True:
-            changes = v.status()
-            if changes.is_empty():
-                print(_DIM + "[{}] no change".format(_stamp()) + _RESET)
-            else:
-                snap = v.snapshot(label="auto")
-                print("[{}] {} {} ({} changed)".format(
-                    _stamp(), _c("saved", _GREEN), snap.id, changes.total()))
+            try:
+                _watch_once(v)
+            except (OSError, RewindError) as e:
+                # One file that cannot be read must not end the history.
+                print("[{}] {}{}".format(_stamp(), _c("not saved: ", _RED), e),
+                      file=sys.stderr)
             time.sleep(every)
     except KeyboardInterrupt:
         print("\n" + _DIM + "Stopped." + _RESET)
         return 0
+
+
+def _watch_once(v: Vault) -> None:
+    if not v.exists:
+        raise NotAVault("the vault is gone: {}".format(v.root))
+    first = v.latest() is None
+    changes = v.status()
+    if changes.is_empty() and not first:
+        print(_DIM + "[{}] no change".format(_stamp()) + _RESET)
+        return
+    snap = v.snapshot(label="auto")
+    print("[{}] {} {} ({})".format(
+        _stamp(), _c("saved", _GREEN), snap.id,
+        "first snapshot, {} files".format(len(snap.files)) if first
+        else "{} changed".format(changes.total())))
 
 
 def cmd_gc(args) -> int:
@@ -435,7 +449,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         print("", file=sys.stderr)
         return 130
-    except RewindError as e:
+    except (RewindError, OSError) as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
 
