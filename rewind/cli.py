@@ -184,8 +184,14 @@ def cmd_show(args) -> int:
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
-    sys.stdout.write(data.decode("utf-8", errors="replace"))
-    if data and not data.endswith(b"\n"):
+    if hasattr(sys.stdout, "buffer"):
+        # Unchanged, so that `rewind show ... > copy` gives the same file.
+        sys.stdout.flush()
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    else:
+        sys.stdout.write(data.decode("utf-8", errors="replace"))
+    if data and not data.endswith(b"\n") and sys.stdout.isatty():
         sys.stdout.write("\n")
     return 0
 

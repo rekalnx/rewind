@@ -98,6 +98,8 @@ $ rewind restore 2h --into /tmp/look
 $ rewind restore 2h --file notes/hello.txt   # just one file
 ```
 
+Files of the same name in the `--into` folder are replaced without a copy.
+
 When `rewind` overwrites a file in your folder it also keeps the old copy next to
 it as `name.rewind-bak`. Use `--force` to skip those copies. With `--file`, that
 copy is the only one, because no snapshot is taken first; if it cannot be made,
@@ -193,7 +195,7 @@ Python 3.8 or newer. No third-party packages.
 
 ```console
 $ python tests/test_rewind.py
-Ran 80 tests in 0.650s
+Ran 81 tests in 0.650s
 OK
 ```
 

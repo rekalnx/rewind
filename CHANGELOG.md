@@ -28,6 +28,7 @@
 - `rewind -C DIR init` initialises `DIR`, not the current folder. Other commands
   refuse a `-C` folder that is not a vault, where `save` used to report success.
 - File names with a backslash work on Linux and macOS.
+- `rewind show` prints the exact bytes of a file, so its output can be saved.
 - `--into` no longer accepts the vault itself, which skipped every safety copy.
 
 ## 0.1.0

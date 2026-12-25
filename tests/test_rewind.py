@@ -884,6 +884,19 @@ class TestCLI(TempVault):
         self.assertFalse((self.dir / "typo").exists())
         self.assertEqual(Vault(self.dir).list(), [])
 
+    def test_show_gives_back_the_exact_bytes(self):
+        data = "caf\u00e9 \u3042\r\n".encode("utf-8") + b"\xff no newline"
+        (self.dir / "a.bin").write_bytes(data)
+        self.run_cli("init", str(self.dir))
+        self.run_cli("-C", str(self.dir), "save")
+        done = subprocess.run(
+            [sys.executable, "-m", "rewind", "-C", str(self.dir), "show",
+             self._first_id(), "a.bin"], stdout=subprocess.PIPE,
+            cwd=str(Path(__file__).resolve().parent.parent),
+            env=dict(os.environ, PYTHONIOENCODING="cp1252"))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, data)
+
     def test_status_without_snapshot(self):
         self.run_cli("init", str(self.dir))
         self.assertEqual(self.run_cli("-C", str(self.dir), "status"), 0)
