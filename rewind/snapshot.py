@@ -181,7 +181,14 @@ def create_snapshot(store: BlobStore, root, label: str = "manual",
             files[rel] = Entry(prior.h, size, mtime, mode)
             reused += 1
             continue
-        digest, _ = store.put_file(root / rel)
+        try:
+            digest, _ = store.put_file(root / rel)
+        except OSError:
+            # Links are not versioned, so one that leads to a file we may not
+            # read is no reason to fail. Neither is a file deleted since the scan.
+            if os.path.islink(root / rel) or not os.path.lexists(root / rel):
+                continue
+            raise
         files[rel] = Entry(digest, size, mtime, mode)
         stored += 1
 

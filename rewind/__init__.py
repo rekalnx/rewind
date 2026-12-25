@@ -12,6 +12,7 @@ from .errors import (
     AlreadyAVault,
     BlobMissing,
     NotAVault,
+    RestoreIncomplete,
     RewindError,
     SnapshotNotFound,
 )
@@ -37,5 +38,6 @@ __all__ = [
     "AlreadyAVault",
     "SnapshotNotFound",
     "BlobMissing",
+    "RestoreIncomplete",
     "__version__",
 ]

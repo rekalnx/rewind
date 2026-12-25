@@ -8,14 +8,17 @@ back the way it was two hours ago.
 from __future__ import annotations
 
 import argparse
+import os
+import shlex
+import subprocess
 import sys
 import time
 from datetime import datetime
 
 from . import __version__
 from .diff import unified_text_diff
-from .errors import RewindError
-from .util import find_vault, human_age, human_size, parse_when
+from .errors import NotAVault, RestoreIncomplete, RewindError, SnapshotNotFound
+from .util import human_age, human_size, parse_when
 from .vault import Vault
 
 _GREEN = "\033[32m"
@@ -36,11 +39,34 @@ def _c(text: str, color: str) -> str:
     return color + text + _RESET
 
 
+def _print_names(paths) -> None:
+    for p in paths[:20]:
+        print("  " + p)
+    if len(paths) > 20:
+        print(_DIM + "  ... and {} more".format(len(paths) - 20) + _RESET)
+
+
+def _command(args, *words) -> str:
+    """A rewind command line for the same vault, ready to paste."""
+    where = ["-C", args.path] if getattr(args, "path", None) else []
+    words = ["rewind", *where, *words]
+    if os.name == "nt":
+        return subprocess.list2cmdline(words)
+    return " ".join(shlex.quote(w) for w in words)
+
+
 def _open_vault(args) -> Vault:
-    if getattr(args, "path", None):
-        root = find_vault(args.path) or args.path
-        return Vault(root)
-    return Vault.open(".")
+    where = args.path or "."
+    if not os.path.isdir(where):
+        raise NotAVault("no such directory: " + where)
+    try:
+        return Vault.open(where)
+    except NotAVault:
+        # "rewind -C DIR init" used to initialise another folder, so DIR can have
+        # a history but no config. Adding the config makes it a normal vault.
+        if Vault(where).list():
+            return Vault.init(where)
+        raise
 
 
 def _print_changes(changes) -> None:
@@ -55,7 +81,7 @@ def _print_changes(changes) -> None:
 # -- commands -------------------------------------------------------------
 def cmd_init(args) -> int:
     try:
-        v = Vault.init(args.path, excludes=None)
+        v = Vault.init(os.path.join(args.path or ".", args.dir), excludes=None)
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
@@ -129,12 +155,13 @@ def cmd_diff(args) -> int:
         return 1
     from .diff import diff_worktree
     if args.a and args.b:
-        changes = v.changes_between(args.a, args.b)
-        header = "{} -> {}".format(args.a, args.b)
+        a, b = _find(v, args.a), _find(v, args.b)
+        changes = v.changes_between(a, b)
+        header = "{} -> {}".format(a, b)
     elif args.a:
-        snap = v.resolve(args.a)
+        snap = v.resolve(_find(v, args.a))
         changes = diff_worktree(snap, v.root, v.excludes())
-        header = "{} -> working tree".format(args.a)
+        header = "{} -> working tree".format(snap.id)
     else:
         last = v.latest()
         if last is None:
@@ -153,12 +180,18 @@ def cmd_diff(args) -> int:
 def cmd_show(args) -> int:
     try:
         v = _open_vault(args)
-        data = v.content_at(args.ref, args.file)
+        data = v.content_at(_find(v, args.ref), args.file)
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
-    sys.stdout.write(data.decode("utf-8", errors="replace"))
-    if data and not data.endswith(b"\n"):
+    if hasattr(sys.stdout, "buffer"):
+        # Unchanged, so that `rewind show ... > copy` gives the same file.
+        sys.stdout.flush()
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+    else:
+        sys.stdout.write(data.decode("utf-8", errors="replace"))
+    if data and not data.endswith(b"\n") and sys.stdout.isatty():
         sys.stdout.write("\n")
     return 0
 
@@ -167,12 +200,13 @@ def cmd_catdiff(args) -> int:
     """Show a unified diff of one file between two snapshots."""
     try:
         v = _open_vault(args)
-        old = v.content_at(args.a, args.file).decode("utf-8", errors="replace")
-        new = v.content_at(args.b, args.file).decode("utf-8", errors="replace")
+        a, b = _find(v, args.a), _find(v, args.b)
+        old = v.content_at(a, args.file).decode("utf-8", errors="replace")
+        new = v.content_at(b, args.file).decode("utf-8", errors="replace")
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
-    lines = unified_text_diff(old, new, old_label=args.a, new_label=args.b)
+    lines = unified_text_diff(old, new, old_label=a, new_label=b)
     if not lines:
         print(_DIM + "(no textual change)" + _RESET)
         return 0
@@ -194,29 +228,40 @@ def cmd_restore(args) -> int:
               "(e.g. `rewind restore 2h`)", file=sys.stderr)
         return 1
     try:
-        if not _looks_like_id(ref):
-            when = parse_when(ref)
-            snap = v.timeline.at(when)
-            if snap is None:
-                print(_c("error: ", _RED) + "no snapshot at or before " + ref,
-                      file=sys.stderr)
-                return 1
-            ref = snap.id
+        ref = _find(v, ref)
         written = v.restore(ref, path=args.file, into=args.into,
                             force=args.force)
+    except RestoreIncomplete as e:
+        written = e.result
+    except KeyboardInterrupt:
+        if v.saved_before_restore:
+            print("\nStopped halfway. To undo: " + _command(
+                args, "restore", v.saved_before_restore), file=sys.stderr)
+        raise
     except RewindError as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
     where = args.into or str(v.root)
     print("{} {} file(s) from {} into {}".format(
         _c("Restored", _GREEN), len(written), ref, where))
-    for p in written[:20]:
-        print("  " + p)
-    if len(written) > 20:
-        print(_DIM + "  ... and {} more".format(len(written) - 20) + _RESET)
-    if args.into is None:
+    _print_names(written)
+    if written.removed:
+        print("{} {} file(s) that were not in that snapshot".format(
+            _c("Removed", _RED), len(written.removed)))
+        _print_names(written.removed)
+    if written.left_alone:
+        print("{} {} link(s) or excluded file(s)".format(
+            _c("Left alone", _YELLOW), len(written.left_alone)))
+        _print_names(written.left_alone)
+    if written.failed:
+        print("{} {} file(s)".format(
+            _c("Could not change", _RED), len(written.failed)))
+        _print_names(["{} ({})".format(*f) for f in written.failed])
+    if written.copies:
         print(_DIM + "Tip: overwritten files were kept as *.rewind-bak*." + _RESET)
-    return 0
+    if written.saved_as:
+        print("To undo: " + _command(args, "restore", written.saved_as))
+    return 1 if written.failed else 0
 
 
 def cmd_watch(args) -> int:
@@ -231,17 +276,31 @@ def cmd_watch(args) -> int:
           .format(v.root, every))
     try:
         while True:
-            changes = v.status()
-            if changes.is_empty():
-                print(_DIM + "[{}] no change".format(_stamp()) + _RESET)
-            else:
-                snap = v.snapshot(label="auto")
-                print("[{}] {} {} ({} changed)".format(
-                    _stamp(), _c("saved", _GREEN), snap.id, changes.total()))
+            try:
+                _watch_once(v)
+            except (OSError, RewindError) as e:
+                # One file that cannot be read must not end the history.
+                print("[{}] {}{}".format(_stamp(), _c("not saved: ", _RED), e),
+                      file=sys.stderr)
             time.sleep(every)
     except KeyboardInterrupt:
         print("\n" + _DIM + "Stopped." + _RESET)
         return 0
+
+
+def _watch_once(v: Vault) -> None:
+    if not v.exists:
+        raise NotAVault("the vault is gone: {}".format(v.root))
+    first = v.latest() is None
+    changes = v.status()
+    if changes.is_empty() and not first:
+        print(_DIM + "[{}] no change".format(_stamp()) + _RESET)
+        return
+    snap = v.snapshot(label="auto")
+    print("[{}] {} {} ({})".format(
+        _stamp(), _c("saved", _GREEN), snap.id,
+        "first snapshot, {} files".format(len(snap.files)) if first
+        else "{} changed".format(changes.total())))
 
 
 def cmd_gc(args) -> int:
@@ -293,8 +352,21 @@ def cmd_version(args) -> int:
 
 
 # -- helpers --------------------------------------------------------------
-def _looks_like_id(ref: str) -> bool:
-    return len(ref) >= 8 and ref[:8].isdigit() and "T" in ref[:16]
+def _find(v: Vault, ref: str) -> str:
+    """The id of a snapshot, from an id, the start of one, or a time."""
+    try:
+        return v.resolve(ref).id
+    except SnapshotNotFound as e:
+        if "ambiguous" in str(e):
+            raise
+        try:
+            when = parse_when(ref)
+        except ValueError:
+            raise SnapshotNotFound("not a snapshot id or a time: " + ref) from None
+    snap = v.timeline.at(when)
+    if snap is None:
+        raise SnapshotNotFound("no snapshot at or before " + ref)
+    return snap.id
 
 
 def _stamp() -> str:
@@ -314,7 +386,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command")
 
     sp = sub.add_parser("init", help="turn a directory into a rewind vault")
-    sp.add_argument("path", nargs="?", default=".", help="directory to initialise")
+    sp.add_argument("dir", nargs="?", default=".", help="directory to initialise")
     sp.set_defaults(func=cmd_init)
 
     sp = sub.add_parser("save", aliases=["snapshot", "commit"],
@@ -341,8 +413,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_show)
 
     sp = sub.add_parser("catdiff", help="unified diff of one file across two snapshots")
-    sp.add_argument("a")
-    sp.add_argument("b")
+    sp.add_argument("a", help="snapshot id or time")
+    sp.add_argument("b", help="second snapshot id or time")
     sp.add_argument("file")
     sp.set_defaults(func=cmd_catdiff)
 
@@ -377,6 +449,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        # A file name can hold bytes that cannot be printed as they are.
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "command", None):
@@ -387,7 +462,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         print("", file=sys.stderr)
         return 130
-    except RewindError as e:
+    except (RewindError, OSError) as e:
         print(_c("error: ", _RED) + str(e), file=sys.stderr)
         return 1
 
