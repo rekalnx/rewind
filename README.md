@@ -12,7 +12,7 @@ month.
 No cloud. No account. No subscription. Pure Python standard library, one command.
 
 ```
-pip install rewind-cli
+pip install git+https://github.com/rekalnx/rewind
 ```
 
 Or run it straight from a checkout with no install at all:
